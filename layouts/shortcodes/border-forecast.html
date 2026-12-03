@@ -1,0 +1,103 @@
+{{- $d := site.Data.border_forecast -}}
+{{- $zh := eq .Page.Language.Lang "zh" -}}
+{{- if $d -}}
+{{- $week := where $d.forecast "date" "ge" $d.next_week -}}
+{{- $week = first 7 $week -}}
+{{- $weekTotal := 0 -}}{{- range $week -}}{{- $weekTotal = add $weekTotal .total -}}{{- end -}}
+{{- $monthTotal := 0 -}}{{- range $d.forecast -}}{{- $monthTotal = add $monthTotal .total -}}{{- end -}}
+{{- $peak := index (sort $d.forecast "total" "desc") 0 -}}
+{{- $maxValue := $peak.total -}}
+{{- range $d.recent_actual -}}{{- $maxValue = math.Max $maxValue .total -}}{{- end -}}
+{{- $axis := mul (math.Ceil (div $maxValue 200000.0)) 200000 -}}
+{{- $first := index $d.recent_actual 0 -}}
+{{- $last := index (last 1 $d.forecast) 0 -}}
+{{- $start := (time.AsTime $first.date).Unix -}}
+{{- $end := (time.AsTime $last.date).Unix -}}
+<section id="border-forecast" aria-labelledby="border-forecast-title">
+  <h2 id="border-forecast-title">{{ if $zh }}下一自然周与未来 30 天{{ else }}Next calendar week and next 30 days{{ end }}</h2>
+  <p>{{ if $zh }}预测日期{{ else }}Forecast issue date{{ end }} <strong>{{ $d.as_of }}</strong> · {{ if $zh }}入境处实测截至{{ else }}Immigration Department observations through{{ end }} <strong>{{ $d.observed_through }}</strong></p>
+  {{ if $d.stale }}
+  <p role="status"><strong>{{ if $zh }}观测滞后 {{ $d.observation_lag_days }} 天，本期为暂估。{{ else }}Observations lag by {{ $d.observation_lag_days }} days. This forecast is provisional.{{ end }}</strong></p>
+  {{ end }}
+  <ul>
+    <li>{{ if $zh }}下周{{ else }}Next week{{ end }} {{ $d.next_week }} — {{ (index (last 1 $week) 0).date }} · <strong>{{ lang.FormatNumber 0 $weekTotal }}</strong> {{ if $zh }}人次{{ else }}crossings{{ end }}</li>
+    <li>{{ if $zh }}未来 30 天{{ else }}Next 30 days{{ end }} {{ (index $d.forecast 0).date }} — {{ $last.date }} · <strong>{{ lang.FormatNumber 0 $monthTotal }}</strong> {{ if $zh }}人次{{ else }}crossings{{ end }}</li>
+    <li>{{ if $zh }}预测峰值{{ else }}Forecast peak{{ end }} {{ $peak.date }} · <strong>{{ lang.FormatNumber 0 $peak.total }}</strong> {{ if $zh }}人次{{ else }}crossings{{ end }}</li>
+  </ul>
+
+  <figure style="margin-inline:0">
+    <svg role="img" aria-labelledby="border-chart-title" viewBox="0 0 760 255" style="display:block;width:100%;height:auto">
+      <title id="border-chart-title">{{ if $zh }}六口岸最近 30 个有实测日期及未来 30 天客流{{ else }}Six-port crossings on the latest 30 observed dates and the next 30 forecast days{{ end }}</title>
+      {{ range slice 0.0 0.25 0.5 0.75 1.0 }}
+      {{ $y := sub 210 (mul . 190) }}
+      <path d="M 68 {{ $y }} H 744" stroke="currentColor" opacity=".18" />
+      <text x="62" y="{{ add $y 4 }}" fill="currentColor" font-size="12" text-anchor="end">{{ lang.FormatNumber 0 (mul $axis .) }}</text>
+      {{ end }}
+      {{ range $i, $values := slice $d.recent_actual $d.forecast }}
+      {{ $points := slice }}
+      {{ range $values }}
+        {{ $x := add 68 (mul (div (float (sub (time.AsTime .date).Unix $start)) (float (sub $end $start))) 676) }}
+        {{ $y := sub 210 (mul (div .total $axis) 190) }}
+        {{ $points = $points | append (printf "%.1f,%.1f" $x $y) }}
+      {{ end }}
+      <polyline points="{{ delimit $points " " }}" fill="none" stroke="{{ if eq $i 0 }}#168485{{ else }}#c96327{{ end }}" stroke-width="2.6" {{ if eq $i 1 }}stroke-dasharray="6 3"{{ end }} vector-effect="non-scaling-stroke" />
+      {{ end }}
+      <text x="68" y="235" fill="currentColor" font-size="13">{{ $first.date }}</text>
+      <text x="744" y="235" fill="currentColor" font-size="13" text-anchor="end">{{ $last.date }}</text>
+    </svg>
+    <figcaption>{{ if $zh }}青色实线为实测，橙色虚线为预测。单位为双向通关人次。{{ else }}Solid teal shows observations. Dashed orange shows forecasts. Counts combine both directions.{{ end }}</figcaption>
+  </figure>
+
+  {{ range $i, $period := slice $week $d.forecast }}
+  <details {{ if eq $i 0 }}open{{ end }}>
+    <summary>{{ if eq $i 0 }}{{ if $zh }}下周逐日预测{{ else }}Daily forecasts for next calendar week{{ end }}{{ else }}{{ if $zh }}未来 30 天逐日预测{{ else }}Daily forecasts for the next 30 days{{ end }}{{ end }}</summary>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr>
+          {{ if $zh }}<th scope="col">日期</th><th scope="col">双向合计</th><th scope="col">入境香港</th><th scope="col">离境香港</th><th scope="col">天气与活动</th>
+          {{ else }}<th scope="col">Date</th><th scope="col">Total</th><th scope="col">To Hong Kong</th><th scope="col">From Hong Kong</th><th scope="col">Weather and events</th>{{ end }}
+        </tr></thead>
+        <tbody>
+        {{ range $period }}
+        {{ $arrival := 0 }}{{ range $j, $count := .counts }}{{ if eq (mod $j 2) 0 }}{{ $arrival = add $arrival $count }}{{ end }}{{ end }}
+        <tr>
+          <th scope="row">{{ .date }}</th>
+          <td>{{ lang.FormatNumber 0 .total }}</td><td>{{ lang.FormatNumber 0 $arrival }}</td><td>{{ lang.FormatNumber 0 (sub .total $arrival) }}</td>
+          <td>
+            {{ if .hk_holiday }}<div>{{ if $zh }}香港公众假期{{ else }}Hong Kong public holiday{{ end }}</div>{{ end }}
+            {{ if .cn_holiday }}<div>{{ if $zh }}内地节假日{{ else }}Mainland public holiday{{ end }}</div>{{ end }}
+            {{ range $city, $wx := .weather }}
+              <div>{{ if eq $city "hk" }}{{ if $zh }}香港{{ else }}Hong Kong{{ end }}{{ else }}{{ if $zh }}深圳{{ else }}Shenzhen{{ end }}{{ end }}
+              {{ if and (isset $wx "min") (ne $wx.min nil) (ne $wx.max nil) }} {{ $wx.min }}–{{ $wx.max }}°C{{ end }}
+              {{ with $wx.description }} {{ . }}{{ end }}
+              {{ if and (isset $wx "rain_probability") (ne $wx.rain_probability nil) }} · {{ if $zh }}降水概率{{ else }}Rain chance{{ end }} {{ $wx.rain_probability }}%{{ end }}</div>
+            {{ end }}
+            {{ range .events }}<div><a href="{{ .url }}">{{ .title }}</a> · {{ .venue }}</div>{{ end }}
+            {{ if not (or .weather .events .hk_holiday .cn_holiday) }}<span aria-label="{{ if $zh }}暂无可用背景信息{{ else }}No context available{{ end }}">—</span>{{ end }}
+          </td>
+        </tr>
+        {{ end }}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {{ end }}
+
+  <details>
+    <summary>{{ if $zh }}数据来源、口岸口径与回测{{ else }}Sources, port coverage and backtest{{ end }}</summary>
+    {{ if $zh }}
+    <p>模型使用实测客流、星期、年度周期和已公布假期估计走势。新皇岗于 2026-10-12 取代落马洲公路管制站，同日合计；新口岸按启用后的同星期数据调整。福田对应落马洲支线。天气和活动用于解读走势，未作为客流模型输入。活动覆盖两个香港场馆与已核实的深圳重点活动，天气仅显示数据源覆盖日期。</p>
+    <p>最近 12 个滚动起点的六口岸总客流加权绝对百分比误差（WAPE），模型与上周同日基准分别为 7 天 {{ index $d.backtest.days7_wape 0 }}% / {{ index $d.backtest.days7_wape 1 }}%，30 天 {{ index $d.backtest.days30_wape 0 }}% / {{ index $d.backtest.days30_wape 1 }}%。各起点的预测窗口有重叠。</p>
+    {{ else }}
+    <p>The model uses observed traffic, weekday and annual patterns, and published holidays. New Huanggang replaced the Lok Ma Chau road checkpoint on 12 October 2026. That date combines both checkpoints. The corridor forecast uses weekday observations from after opening. Futian corresponds to Lok Ma Chau Spur Line. Weather and selected events provide context outside the passenger model. Event coverage includes two Hong Kong venues and selected verified Shenzhen events.</p>
+    <p>Aggregate weighted absolute percentage error (WAPE) across 12 rolling origins, model versus same weekday last week: 7 days {{ index $d.backtest.days7_wape 0 }}% / {{ index $d.backtest.days7_wape 1 }}%, 30 days {{ index $d.backtest.days30_wape 0 }}% / {{ index $d.backtest.days30_wape 1 }}%. Forecast windows overlap.</p>
+    {{ end }}
+    <ul>
+      <li><a href="{{ $d.sources.passengers }}">{{ if $zh }}香港入境处每日出入境人次{{ else }}Immigration Department daily passenger traffic{{ end }}</a></li>
+      {{ range $city, $source := $d.sources.weather }}<li>{{ if eq $city "hk_weather" }}{{ if $zh }}香港天气{{ else }}Hong Kong weather{{ end }}{{ else }}{{ if $zh }}深圳天气{{ else }}Shenzhen weather{{ end }}{{ end }} · <a href="{{ $source.url }}">{{ $source.provider }}</a>{{ if not $source.available }} · {{ if $zh }}本次未取得{{ else }}Unavailable in this run{{ end }}{{ end }}</li>{{ end }}
+      {{ range $name, $source := $d.sources.events }}<li><a href="{{ $source.url }}">{{ $name }}</a>{{ if not $source.available }} · {{ if $zh }}本次未取得{{ else }}Unavailable in this run{{ end }}{{ end }}</li>{{ end }}
+      {{ range $region, $source := $d.sources.holidays }}<li><a href="{{ $source }}">{{ $region }} {{ if $zh }}假期公告{{ else }}holiday notice{{ end }}</a></li>{{ end }}
+    </ul>
+  </details>
+</section>
+{{- end -}}

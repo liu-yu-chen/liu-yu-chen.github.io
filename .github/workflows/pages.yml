@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # 10:23 in Hong Kong and Shenzhen.
+    - cron: "23 2 * * *"
 permissions:
   contents: read
 concurrency:
@@ -13,6 +16,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Restore last validated forecast
+        id: forecast-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: data/border_forecast.json
+          key: border-forecast-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: border-forecast-v1-
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install forecast dependencies
+        run: python3 -m pip install -r scripts/border_forecast/requirements.txt
+      - name: Fetch official counts and refresh the forecast
+        id: forecast
+        continue-on-error: ${{ github.event_name == 'push' }}
+        run: python3 scripts/border_forecast/refresh.py --archive "${RUNNER_TEMP}/official_daily_passenger_traffic.csv"
+      - name: Retain the official download for verification
+        if: steps.forecast.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: official-passenger-traffic
+          path: ${{ runner.temp }}/official_daily_passenger_traffic.csv
+          retention-days: 2
+      - name: Keep validated forecast available for subsequent site builds
+        if: steps.forecast.outcome == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: data/border_forecast.json
+          key: ${{ steps.forecast-cache.outputs.cache-primary-key }}
       - name: Configure Pages
         id: pages
         uses: actions/configure-pages@v6
