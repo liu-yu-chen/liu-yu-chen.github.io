@@ -15,6 +15,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from official_context import BRANDHK, WARNINGS, government_events, weather_risk
+from verification import compare_releases, normal_arrivals, previous_issues, save_ledger
+
 ROOT = Path(__file__).resolve().parents[2]
 BASE = Path(__file__).resolve().parent
 TARGET = ROOT / "data/border_forecast.json"
@@ -146,6 +149,43 @@ def evaluate(dates, observed):
     return {"origins": origins, "days7_wape": wape(scores[:, :7]), "days30_wape": wape(scores)}
 
 
+def arrivals_backtest(dates, observed):
+    # Mimic forecast target = issue date + 1, with typical actual cutoff = issue date - 1.
+    # Evaluate a fixed one-day-ahead issue forecast on each recent observed date.
+    rows = []
+    for i in range(max(58, len(dates) - 30), len(dates)):
+        sample_dates, sample = dates[:i-1], observed[:i-1]
+        target = dates[i]
+        forecast = int(predict(sample_dates, sample, [target])[0, ::2].sum())
+        actual = int(observed[i, ::2].sum())
+        baseline = int(observed[i-7, ::2].sum())
+        rows.append((forecast, baseline, actual, target.isoformat()))
+    total = sum(r[2] for r in rows)
+    return {"n": len(rows), "cutoff_lag": 1,
+            "first": dates[-len(rows)].isoformat(), "last": dates[-1].isoformat(),
+            "rows": [{"date": r[3], "forecast": r[0], "actual": r[2], "error": r[0] - r[2]}
+                     for r in reversed(rows[-7:])],
+            "wape": [round(sum(abs(r[j] - r[2]) for r in rows) / total * 100, 2)
+                     for j in (0, 1)] if total else []}
+
+
+def ordinary(day):
+    return day > SWITCH and all(d not in HOLIDAYS[k]
+        for k in ("hk", "cn", "makeup") for d in (day - DAY, day, day + DAY))
+
+
+def current_warnings():
+    try:
+        result = request(WARNINGS, retries=0).json()
+        if not isinstance(result, dict):
+            raise ValueError("Invalid weather warnings response")
+        titles = [w["name"] for w in result.values()
+                  if isinstance(w, dict) and w.get("actionCode") != "CANCEL" and w.get("name")]
+        return {"available": True, "titles": titles, "url": "https://www.hko.gov.hk/en/wxinfo/climat/warndb/warndb1.shtml"}
+    except (requests.RequestException, ValueError, KeyError):
+        return {"available": False, "titles": [], "url": WARNINGS}
+
+
 def weather(today):
     utc8 = "Asia/Hong_Kong"
     entries = {}
@@ -153,7 +193,7 @@ def weather(today):
     try:
         hko = request(HKO).json()
         rows = hko["weatherForecast"]
-        if datetime.fromisoformat(hko["updateTime"]).date() < today - DAY:
+        if not today - DAY <= datetime.fromisoformat(hko["updateTime"]).date() <= today:
             raise ValueError("stale Hong Kong Observatory forecast")
         entries["hk"] = {
             datetime.strptime(item["forecastDate"], "%Y%m%d").date(): {
@@ -172,14 +212,15 @@ def weather(today):
         try:
             payload = request(METEO, params={
                 "latitude": coordinate[0], "longitude": coordinate[1], "timezone": utc8,
-                "forecast_days": 9, "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max",
+                "forecast_days": 9, "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,precipitation_sum,weather_code",
             }).json()["daily"]
             if date.fromisoformat(payload["time"][0]) != today:
                 raise ValueError("stale Open-Meteo forecast")
             entries[city] = {
-                date.fromisoformat(day): {"min": lo, "max": hi, "rain_probability": rain}
-                for day, lo, hi, rain in zip(payload["time"], payload["temperature_2m_min"],
-                                            payload["temperature_2m_max"], payload["precipitation_probability_max"], strict=True)
+                date.fromisoformat(day): {"min": lo, "max": hi, "rain_probability": rain, "precipitation_mm": mm, "code": code}
+                for day, lo, hi, rain, mm, code in zip(payload["time"], payload["temperature_2m_min"],
+                    payload["temperature_2m_max"], payload["precipitation_probability_max"],
+                    payload["precipitation_sum"], payload["weather_code"], strict=True)
             }
             statuses[f"{city}_weather"]["available"] = bool(entries[city])
         except (requests.RequestException, ValueError, KeyError) as error:
@@ -238,7 +279,16 @@ def fetch_events(start, end):
         a, b = date.fromisoformat(first), date.fromisoformat(last)
         if a <= end and b >= start:
             items.append((a, b, venue, title, url))
-    return sorted(items), statuses
+    notices, available = government_events(request, start, end, start - DAY)
+    statuses["Brand Hong Kong"] = {"url": BRANDHK, "available": available}
+    statuses["HKTB (selected verified events)"] = {"url": "https://www.discoverhongkong.com/eng/events.html", "available": True}
+    # Prefer the curated Transport Department notice if the same expo appears in the feed.
+    for notice in notices:
+        a, b, _, title, _ = notice
+        if not any(a == x[0] and b == x[1] and "Brands and Products Expo" in title
+                   and "Brands and Products Expo" in x[3] for x in items):
+            items.append(notice)
+    return sorted(set(items)), statuses
 
 
 def main():
@@ -246,6 +296,7 @@ def main():
     parser.add_argument("--official-csv", type=Path, help="Locally saved official CSV for reproducible preview")
     parser.add_argument("--archive", type=Path, help="Save validated downloaded official CSV")
     parser.add_argument("--as-of", type=date.fromisoformat)
+    parser.add_argument("--preview-only", action="store_true", help="Do not update the public forecast ledger")
     args = parser.parse_args()
     now = datetime.now(HK_TIME)
     today = args.as_of or now.date()
@@ -267,27 +318,48 @@ def main():
     end = today + 30 * DAY
     next_monday = today + (7 - today.weekday()) * DAY
     future = days(start, end)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    preview = bool(args.official_csv or args.as_of or args.preview_only)
+    with ThreadPoolExecutor(max_workers=4) as pool:
         wx_task = pool.submit(weather, today)
         event_task = pool.submit(fetch_events, start, end)
+        warnings_task = pool.submit(current_warnings) if not args.as_of else None
+        ledger_task = pool.submit(previous_issues, ROOT, BASE, request, preview)
         wx, wx_status = wx_task.result()
         events, event_status = event_task.result()
+        warnings = warnings_task.result() if warnings_task else None
+        releases = ledger_task.result()
+    prediction = predict(dates, observed, future)
+    usual = normal_arrivals(dates, observed, future, ordinary)
     output = {
         "as_of": today.isoformat(), "observed_through": cutoff.isoformat(), "observation_lag_days": delay,
         "input_is_archive": bool(args.official_csv), "stale": delay > 3, "next_week": next_monday.isoformat(),
         "ports": [name for _, name in PORTS], "backtest": evaluate(dates, observed),
+        "quality": {"retrospective": arrivals_backtest(dates, observed),
+                    "released": compare_releases(releases, today, dates, observed),
+                    "ledger": not preview},
+        "active_warnings": warnings,
         "sources": {"passengers": IMMD, "weather": wx_status, "events": event_status, "holidays": CALENDAR["sources"]},
         "recent_actual": [{"date": d.isoformat(), "counts": v.tolist(), "total": int(v.sum())}
                           for d, v in zip(dates[-30:], observed[-30:], strict=True)],
         "forecast": [
             {"date": d.isoformat(), "counts": v.tolist(), "total": int(v.sum()),
+             "usual_arrivals": b, "arrival_delta": int(v[::2].sum()) - b if b else None,
+             "arrival_delta_pct": round((int(v[::2].sum()) - b) * 100 / b, 1) if b else None,
+             "risks": {k: weather_risk(k, values[d]) for k, values in wx.items()
+                       if d in values and weather_risk(k, values[d])},
              "hk_holiday": d in HOLIDAYS["hk"], "cn_holiday": d in HOLIDAYS["cn"],
              "weather": {k: values[d] for k, values in wx.items() if d in values},
              "events": [{"venue": venue, "title": title, "url": url}
                         for a, b, venue, title, url in events if a <= d <= b]}
-            for d, v in zip(future, predict(dates, observed, future), strict=True)
+            for d, v, b in zip(future, prediction, usual, strict=True)
         ],
     }
+    output["highlights"] = sorted((x for x in output["forecast"] if (x["arrival_delta"] or 0) > 0),
+                                  key=lambda x: (-x["arrival_delta_pct"], x["date"]))[:3]
+    output["awaiting_actual"] = [d.isoformat() for d in days(cutoff + DAY, today)]
+    issue = {"issued": today.isoformat(), "cutoff": cutoff.isoformat(),
+             "arrivals": prediction[:, ::2].sum(axis=1).tolist()}
+    save_ledger(ROOT, releases, issue, not preview)
     temporary = TARGET.with_suffix(".tmp")
     temporary.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     temporary.replace(TARGET)

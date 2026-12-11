@@ -48,14 +48,19 @@
     <figcaption>{{ if $zh }}青色实线为实测，橙色虚线为预测。单位为双向通关人次。{{ else }}Solid teal shows observations. Dashed orange shows forecasts. Counts combine both directions.{{ end }}</figcaption>
   </figure>
 
+
+  {{ with $d.quality }}
+    {{ partial "border-quality.html" (dict "zh" $zh "quality" . "warnings" $d.active_warnings "highlights" $d.highlights "gap" $d.awaiting_actual) }}
+  {{ end }}
+  {{ $enhanced := isset $d "quality" }}
   {{ range $i, $period := slice $week $d.forecast }}
   <details {{ if eq $i 0 }}open{{ end }}>
     <summary>{{ if eq $i 0 }}{{ if $zh }}下周逐日预测{{ else }}Daily forecasts for next calendar week{{ end }}{{ else }}{{ if $zh }}未来 30 天逐日预测{{ else }}Daily forecasts for the next 30 days{{ end }}{{ end }}</summary>
     <div style="overflow-x:auto">
       <table>
         <thead><tr>
-          {{ if $zh }}<th scope="col">日期</th><th scope="col">双向合计</th><th scope="col">入境香港</th><th scope="col">离境香港</th><th scope="col">天气与活动</th>
-          {{ else }}<th scope="col">Date</th><th scope="col">Total</th><th scope="col">To Hong Kong</th><th scope="col">From Hong Kong</th><th scope="col">Weather and events</th>{{ end }}
+          {{ if $zh }}<th scope="col">日期</th><th scope="col">双向合计</th><th scope="col">入境香港</th><th scope="col">离境香港</th>{{ if $enhanced }}<th scope="col">入境较平时</th>{{ end }}<th scope="col">天气、活动与交通提示</th>
+          {{ else }}<th scope="col">Date</th><th scope="col">Total</th><th scope="col">To Hong Kong</th><th scope="col">From Hong Kong</th>{{ if $enhanced }}<th scope="col">Arrivals vs usual</th>{{ end }}<th scope="col">Weather, event and transport notes</th>{{ end }}
         </tr></thead>
         <tbody>
         {{ range $period }}
@@ -63,7 +68,13 @@
         <tr>
           <th scope="row">{{ .date }}</th>
           <td>{{ lang.FormatNumber 0 .total }}</td><td>{{ lang.FormatNumber 0 $arrival }}</td><td>{{ lang.FormatNumber 0 (sub .total $arrival) }}</td>
+          {{ if $enhanced }}
+          <td>{{ if ne .arrival_delta nil }}<strong>{{ if gt .arrival_delta 0 }}+{{ end }}{{ lang.FormatNumber 0 .arrival_delta }}</strong> ({{ if gt .arrival_delta_pct 0 }}+{{ end }}{{ .arrival_delta_pct }}%)<br><small>{{ if $zh }}平时{{ else }}Usual{{ end }} {{ lang.FormatNumber 0 .usual_arrivals }}</small>{{ else }}—{{ end }}</td>
+          {{ end }}
           <td>
+            {{ range $city, $risk := .risks }}
+              <div><strong>{{ if eq $city "hk" }}{{ if $zh }}香港{{ else }}Hong Kong{{ end }}{{ else }}{{ if $zh }}深圳{{ else }}Shenzhen{{ end }}{{ end }} · {{ if eq $risk "heavy" }}{{ if $zh }}强降雨或强风风险{{ else }}Heavy rain or strong wind risk{{ end }}{{ else if eq $risk "thunder" }}{{ if $zh }}雷暴风险{{ else }}Thunderstorm risk{{ end }}{{ else }}{{ if $zh }}低能见度风险{{ else }}Low visibility risk{{ end }}{{ end }}</strong></div>
+            {{ end }}
             {{ if .hk_holiday }}<div>{{ if $zh }}香港公众假期{{ else }}Hong Kong public holiday{{ end }}</div>{{ end }}
             {{ if .cn_holiday }}<div>{{ if $zh }}内地节假日{{ else }}Mainland public holiday{{ end }}</div>{{ end }}
             {{ range $city, $wx := .weather }}
@@ -86,10 +97,10 @@
   <details>
     <summary>{{ if $zh }}数据来源、口岸口径与回测{{ else }}Sources, port coverage and backtest{{ end }}</summary>
     {{ if $zh }}
-    <p>模型使用实测客流、星期、年度周期和已公布假期估计走势。新皇岗于 2026-10-12 取代落马洲公路管制站，同日合计；新口岸按启用后的同星期数据调整。福田对应落马洲支线。天气和活动用于解读走势，未作为客流模型输入。活动覆盖两个香港场馆与已核实的深圳重点活动，天气仅显示数据源覆盖日期。</p>
+    <p>模型使用实测客流、星期、年度周期和已公布假期估计走势。新皇岗于 2026-10-12 取代落马洲公路管制站，同日合计；新口岸按启用后的同星期数据调整。福田对应落马洲支线。天气和活动用于解读走势，未作为客流模型输入。活动来源包括场馆日历、Brand Hong Kong 公告和已核实的深港重点活动，并非全港活动或交通公告的完整清单。天气仅显示数据源覆盖日期。</p>
     <p>最近 12 个滚动起点的六口岸总客流加权绝对百分比误差（WAPE），模型与上周同日基准分别为 7 天 {{ index $d.backtest.days7_wape 0 }}% / {{ index $d.backtest.days7_wape 1 }}%，30 天 {{ index $d.backtest.days30_wape 0 }}% / {{ index $d.backtest.days30_wape 1 }}%。各起点的预测窗口有重叠。</p>
     {{ else }}
-    <p>The model uses observed traffic, weekday and annual patterns, and published holidays. New Huanggang replaced the Lok Ma Chau road checkpoint on 12 October 2026. That date combines both checkpoints. The corridor forecast uses weekday observations from after opening. Futian corresponds to Lok Ma Chau Spur Line. Weather and selected events provide context outside the passenger model. Event coverage includes two Hong Kong venues and selected verified Shenzhen events.</p>
+    <p>The model uses observed traffic, weekday and annual patterns, and published holidays. New Huanggang replaced the Lok Ma Chau road checkpoint on 12 October 2026. That date combines both checkpoints. The corridor forecast uses weekday observations from after opening. Futian corresponds to Lok Ma Chau Spur Line. Weather and selected events provide context outside the passenger model. Coverage includes venue calendars, Brand Hong Kong notices and selected verified Hong Kong and Shenzhen events, not every event or transport notice. Weather is shown only for dates with data.</p>
     <p>Aggregate weighted absolute percentage error (WAPE) across 12 rolling origins, model versus same weekday last week: 7 days {{ index $d.backtest.days7_wape 0 }}% / {{ index $d.backtest.days7_wape 1 }}%, 30 days {{ index $d.backtest.days30_wape 0 }}% / {{ index $d.backtest.days30_wape 1 }}%. Forecast windows overlap.</p>
     {{ end }}
     <ul>

@@ -28,9 +28,10 @@ jobs:
           python-version: '3.13'
       - name: Install forecast dependencies
         run: python3 -m pip install -r scripts/border_forecast/requirements.txt
+      - name: Test forecast comparisons and risk signals
+        run: python3 -m unittest discover -s scripts/border_forecast -v
       - name: Fetch official counts and refresh the forecast
         id: forecast
-        continue-on-error: ${{ github.event_name == 'push' }}
         run: python3 scripts/border_forecast/refresh.py --archive "${RUNNER_TEMP}/official_daily_passenger_traffic.csv"
       - name: Retain the official download for verification
         if: steps.forecast.outcome == 'success'

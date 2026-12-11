@@ -1,0 +1,20 @@
+{{ $zh := .zh }}
+{{ $released := .released }}
+<div style="overflow-x:auto">
+  <table>
+    <thead><tr>
+      <th scope="col">{{ if $zh }}目标日期{{ else }}Target date{{ end }}</th>
+      {{ if $released }}<th scope="col">{{ if $zh }}发布日{{ else }}Issued{{ end }}</th>{{ end }}
+      <th scope="col">{{ if $zh }}预测人次{{ else }}Forecast arrivals{{ end }}</th>
+      <th scope="col">{{ if $zh }}实际人次{{ else }}Actual arrivals{{ end }}</th>
+      <th scope="col">{{ if $zh }}预测减实际{{ else }}Forecast minus actual{{ end }}</th>
+    </tr></thead>
+    <tbody>{{ range .rows }}
+      <tr>
+        <th scope="row">{{ .date }}</th>{{ if $released }}<td>{{ .issued }}</td>{{ end }}
+        <td>{{ lang.FormatNumber 0 .forecast }}</td><td>{{ lang.FormatNumber 0 .actual }}</td>
+        <td>{{ printf "%+d" (int .error) }}</td>
+      </tr>
+    {{ end }}</tbody>
+  </table>
+</div>

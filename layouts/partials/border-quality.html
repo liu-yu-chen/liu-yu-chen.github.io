@@ -1,0 +1,50 @@
+{{ $zh := .zh }}
+{{ $q := .quality }}
+{{ $warnings := .warnings }}
+<section aria-labelledby="border-risk">
+  <h3 id="border-risk">{{ if $zh }}入境客流与拥堵提示{{ else }}Arrivals and congestion watch{{ end }}</h3>
+  <p>{{ if $zh }}「较平时」是六口岸预计入境人次相对于近期普通同星期日中位数的变化。基准最多取最近 8 个同星期日，排除两地假期及其前后一天，且只使用新皇岗启用后的数据。{{ else }}“Vs usual” compares predicted arrivals across six ports with the median of up to eight recent ordinary days on the same weekday after New Huanggang opened. Holidays in either jurisdiction and adjacent days are excluded.{{ end }}</p>
+  <p>{{ if $zh }}活动、临时交通安排和恶劣天气是风险提示，未进入当前客流模型。增减量是全天总客流变化，不是单一活动贡献；天气或临时管控也可能减少总量、但增加局部排队。没有提示不代表没有风险。{{ else }}Events, temporary transport arrangements and severe weather are watch items, not inputs to the current passenger model. Daily changes do not measure an event's effect. Weather and controls can reduce total demand but still cause local queues. No listed alert does not mean no risk.{{ end }}</p>
+  {{ with .highlights }}
+    <p><strong>{{ if $zh }}未来 30 天较平时升幅最大的入境日{{ else }}Largest percentage increases vs usual in the next 30 days{{ end }}</strong></p>
+    <ul>{{ range . }}<li>{{ .date }} · <strong>+{{ lang.FormatNumber 0 .arrival_delta }} ({{ printf "%+.1f" (float .arrival_delta_pct) }}%)</strong>
+      {{ if .hk_holiday }} · {{ if $zh }}香港公众假期{{ else }}Hong Kong public holiday{{ end }}{{ end }}
+      {{ if .cn_holiday }} · {{ if $zh }}内地节假日{{ else }}Mainland public holiday{{ end }}{{ end }}
+    </li>{{ end }}</ul>
+  {{ end }}
+  {{ with .gap }}
+    <p>{{ if $zh }}待入境处发布实绩的日期（不纳入新一期预测）{{ else }}Awaiting official observations (not part of the new forecast){{ end }}: {{ delimit . "、" }}.</p>
+  {{ end }}
+  {{ with $warnings }}
+    {{ if .titles }}<p>{{ if $zh }}发布时生效的香港天文台警告（非未来警报）{{ else }}Hong Kong Observatory warnings at publication (not future warnings){{ end }}: <strong>{{ delimit .titles " · " }}</strong>.</p>{{ end }}
+  {{ end }}
+</section>
+<section aria-labelledby="border-quality">
+  <h3 id="border-quality">{{ if $zh }}预测准不准？只看入境香港{{ else }}How accurate are the arrivals forecasts?{{ end }}</h3>
+  {{ if $q.ledger }}
+    <p><a href="{{ "files/border-arrivals-issues.json" | relURL }}">{{ if $zh }}下载已发布预测存档（保留最近 120 个发布日）{{ else }}Download released forecast history (up to 120 issue dates){{ end }}</a></p>
+  {{ end }}
+  <p>{{ if $zh }}存档只记每个发布日最先上线的版本。实绩公布后按提前 1、3、7 天分别核对；WAPE 为绝对误差之和除以同期实际总人次，越低越好。样本少时只能作参考。{{ else }}The first published version for each issue date is retained. After actuals arrive, forecasts are matched at 1-, 3-, and 7-day leads separately. WAPE is total absolute error divided by actual volume, so lower is better. Small samples are provisional.{{ end }}</p>
+  <ul>
+    {{ range $q.released }}
+      <li>{{ if $zh }}提前 {{ .lead }} 天{{ else }}{{ .lead }}-day lead{{ end }} · {{ .n }} {{ if $zh }}天已核对{{ else }}matched days{{ end }}{{ if ne .wape nil }} · WAPE <strong>{{ .wape }}%</strong>{{ else }} · {{ if $zh }}待实绩积累{{ else }}awaiting matched data{{ end }}{{ end }}</li>
+    {{ end }}
+  </ul>
+  {{ range $q.released }}
+    {{ if .rows }}
+      <details {{ if eq .lead 1 }}open{{ end }}>
+        <summary>{{ if $zh }}提前 {{ .lead }} 天的已发布预测与实绩{{ else }}Released forecasts and actuals: {{ .lead }}-day lead{{ end }}</summary>
+        {{ partial "border-accuracy-table.html" (dict "zh" $zh "rows" .rows "released" true) }}
+      </details>
+    {{ end }}
+  {{ end }}
+  {{ with $q.retrospective }}
+    {{ if .wape }}
+      <p>{{ if $zh }}<strong>历史模拟回测（非当时发布）</strong>：{{ .first }} 至 {{ .last }}，{{ .n }} 天。模拟实绩比发布日滞后一天、提前一天预报。模型 WAPE <strong>{{ index .wape 0 }}%</strong>，上周同日基准 {{ index .wape 1 }}%。{{ else }}<strong>Retrospective simulation (not previously published)</strong>: {{ .first }} to {{ .last }}, {{ .n }} days. Simulates an issue with observations one day behind, forecasting the next day. Model WAPE <strong>{{ index .wape 0 }}%</strong>; last week's same-weekday baseline {{ index .wape 1 }}%.{{ end }}</p>
+      <details>
+        <summary>{{ if $zh }}查看最近 7 天模拟预测与实绩{{ else }}View the latest seven simulated forecasts and actuals{{ end }}</summary>
+        {{ partial "border-accuracy-table.html" (dict "zh" $zh "rows" .rows "released" false) }}
+      </details>
+    {{ end }}
+  {{ end }}
+</section>
