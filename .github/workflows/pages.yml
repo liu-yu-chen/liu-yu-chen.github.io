@@ -16,6 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check out reviewed HKSZ forecast code
+        uses: actions/checkout@v7
+        with:
+          repository: liu-yu-chen/HKSZ
+          ref: 9c94c0c6a824023e2c4c8a95b20186eb392d5bb3
+          path: _hksz
+          persist-credentials: false
       - name: Restore last validated forecast
         id: forecast-cache
         uses: actions/cache/restore@v5
@@ -27,12 +34,12 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install forecast dependencies
-        run: python3 -m pip install -r scripts/border_forecast/requirements.txt
+        run: python3 -m pip install -r _hksz/scripts/border_forecast/requirements.txt
       - name: Test forecast comparisons and risk signals
-        run: python3 -m unittest discover -s scripts/border_forecast -v
+        run: python3 -m unittest discover -s _hksz/scripts/border_forecast -v
       - name: Fetch official counts and refresh the forecast
         id: forecast
-        run: python3 scripts/border_forecast/refresh.py --archive "${RUNNER_TEMP}/official_daily_passenger_traffic.csv"
+        run: python3 _hksz/scripts/border_forecast/refresh.py --output-root . --archive "${RUNNER_TEMP}/official_daily_passenger_traffic.csv"
       - name: Retain the official download for verification
         if: steps.forecast.outcome == 'success'
         uses: actions/upload-artifact@v7
